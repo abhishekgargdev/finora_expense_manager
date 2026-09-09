@@ -98,6 +98,8 @@ export default function CreditCardsPage() {
   const [detailLoading, setDetailLoading] = React.useState(false);
   const [payBill, setPayBill] = React.useState<CardBill | null>(null);
   const [bankAccount, setBankAccount] = React.useState("");
+  const [paidAmount, setPaidAmount] = React.useState("");
+  const [paidDate, setPaidDate] = React.useState(format(new Date(), "yyyy-MM-dd"));
   const [transactionOpen, setTransactionOpen] = React.useState(false);
   const [transactionForm, setTransactionForm] = React.useState({
     type: "Charge" as "Charge" | "Credit",
@@ -251,13 +253,20 @@ export default function CreditCardsPage() {
   }
   async function markPaid() {
     if (!selected || !payBill) return;
+    if (!bankAccount) return toast.error("Choose the bank account used to pay this bill.");
+    const amount = Number(paidAmount);
+    if (!Number.isFinite(amount) || amount <= 0) return toast.error("Enter a valid payment amount.");
     setDetailLoading(true);
     try {
       await read(
         fetch(`/api/credit-cards/${selected.id}/bills/${payBill.id}/pay`, {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ bankAccount: bankAccount || undefined }),
+          body: JSON.stringify({
+            bankAccount,
+            paidAmount: amount,
+            paidDate: new Date(`${paidDate}T12:00:00`).toISOString(),
+          }),
         })
       );
       toast.success("Bill marked as paid.");
@@ -425,6 +434,11 @@ export default function CreditCardsPage() {
                           </TableCell>
                           <TableCell>
                             <StatusBadge status={bill.isPaid ? "Paid" : "Unpaid"} />
+                            {bill.isPaid && bill.paidDate && (
+                              <p className="mt-1 text-xs text-muted-foreground">
+                                Paid {format(new Date(bill.paidDate), "dd MMM yyyy")}
+                              </p>
+                            )}
                           </TableCell>
                           <TableCell className="text-right">
                             <MoneyText value={bill.totalAmount} />
@@ -436,6 +450,8 @@ export default function CreditCardsPage() {
                                 onClick={() => {
                                   setPayBill(bill);
                                   setBankAccount("");
+                                  setPaidAmount(String(bill.totalAmount));
+                                  setPaidDate(format(new Date(), "yyyy-MM-dd"));
                                 }}
                               >
                                 Mark as Paid
@@ -473,16 +489,16 @@ export default function CreditCardsPage() {
           <DialogContent>
             <DialogHeader>
               <DialogTitle>Mark bill as paid</DialogTitle>
-              <DialogDescription>You can optionally record the payment against a bank account.</DialogDescription>
+              <DialogDescription>Record the account, amount, and date used to settle this bill.</DialogDescription>
             </DialogHeader>
             <div className="grid gap-2">
               <Label>Pay from</Label>
               <Select
-                value={bankAccount || "none"}
-                onValueChange={(value) => setBankAccount(value === "none" ? "" : (value ?? ""))}
+                value={bankAccount}
+                onValueChange={(value) => setBankAccount(value ?? "")}
               >
                 <SelectTrigger className="w-full">
-                  <SelectValue placeholder="No bank account">
+                  <SelectValue placeholder="Choose a bank account">
                     {bankAccount
                       ? bankAccounts.find((account) => account.id === bankAccount)?.name +
                         (bankAccounts.find((account) => account.id === bankAccount)?.last4Digits
@@ -492,7 +508,6 @@ export default function CreditCardsPage() {
                   </SelectValue>
                 </SelectTrigger>
                 <SelectContent>
-                  <SelectItem value="none">No bank account</SelectItem>
                   {bankAccounts.map((account) => (
                     <SelectItem key={account.id} value={account.id}>
                       {account.name}
@@ -501,6 +516,22 @@ export default function CreditCardsPage() {
                   ))}
                 </SelectContent>
               </Select>
+            </div>
+            <div className="grid gap-2">
+              <Label>Payment amount</Label>
+              <Input
+                type="number"
+                min="0.01"
+                step="0.01"
+                value={paidAmount}
+                onChange={(event) => setPaidAmount(event.target.value)}
+                required
+              />
+              <p className="text-xs text-muted-foreground">Full settlement amount: <MoneyText value={payBill?.totalAmount ?? 0} /></p>
+            </div>
+            <div className="grid gap-2">
+              <Label>Payment date</Label>
+              <Input type="date" value={paidDate} onChange={(event) => setPaidDate(event.target.value)} required />
             </div>
             <DialogFooter>
               <Button variant="outline" onClick={() => setPayBill(null)}>

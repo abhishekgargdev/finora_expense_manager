@@ -15,27 +15,29 @@ export async function POST(request: NextRequest, context: RouteContext<"/api/cre
     if (bill.isPaid) throw new Error("This bill has already been paid.");
     const body = await request.json().catch(() => ({}));
     const bankAccount = typeof body.bankAccount === "string" ? body.bankAccount : "";
-    if (bankAccount && !(await BankAccountModel.exists({ _id: bankAccount, user: userId })))
-      throw new Error("The selected bank account was not found.");
+    if (!bankAccount) throw new Error("Choose the bank account used to pay this bill.");
+    const payingAccount = await BankAccountModel.findOne({ _id: bankAccount, user: userId });
+    if (!payingAccount) throw new Error("The selected bank account was not found.");
     const paidAmount = body.paidAmount === undefined ? bill.totalAmount : Number(body.paidAmount);
     if (!Number.isFinite(paidAmount) || paidAmount <= 0) throw new Error("Paid amount must be greater than zero.");
+    if (paidAmount !== bill.totalAmount) throw new Error("Full bill payment is required. Partial payments are not supported yet.");
+    if (payingAccount.currentBalance < paidAmount) throw new Error("The payment amount exceeds this account's available balance.");
     const paidDate = body.paidDate ? new Date(String(body.paidDate)) : new Date();
     if (Number.isNaN(paidDate.getTime())) throw new Error("A valid payment date is required.");
     bill.isPaid = true;
     bill.paidAmount = paidAmount;
     bill.paidDate = paidDate;
     await bill.save();
-    if (bankAccount)
-      await BankTransactionModel.recordTransaction({
-        user: userId,
-        bankAccount,
-        type: "Debit",
-        amount: paidAmount,
-        description: `Credit card bill: ${bill.billingMonth}`,
-        date: paidDate,
-        source: "Transfer",
-        refId: bill._id,
-      });
+    await BankTransactionModel.recordTransaction({
+      user: userId,
+      bankAccount,
+      type: "Debit",
+      amount: paidAmount,
+      description: `Credit card bill: ${bill.billingMonth}`,
+      date: paidDate,
+      source: "CreditCardPayment",
+      refId: bill._id,
+    });
     return NextResponse.json({ bill: serializeBill(bill) });
   } catch (error) {
     return NextResponse.json(

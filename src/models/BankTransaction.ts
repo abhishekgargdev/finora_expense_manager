@@ -3,7 +3,7 @@ import { Schema, Model, Document, Types } from "mongoose";
 import BankAccountModel, { BankAccountDocument } from "./BankAccount";
 
 export type BankTxType = "Credit" | "Debit";
-export type BankTxSource = "Manual" | "Income" | "Expense" | "Lending" | "Transfer";
+export type BankTxSource = "Manual" | "Income" | "Expense" | "Lending" | "Transfer" | "Withdrawal" | "CreditCardPayment";
 
 export interface IBankTransaction {
   user: Types.ObjectId;
@@ -41,7 +41,11 @@ const bankTxSchema = new Schema<BankTransactionDocument>(
     amount: { type: Number, required: true },
     description: { type: String },
     date: { type: Date, required: true, index: true },
-    source: { type: String, enum: ["Manual", "Income", "Expense", "Lending", "Transfer"], default: "Manual" },
+    source: {
+      type: String,
+      enum: ["Manual", "Income", "Expense", "Lending", "Transfer", "Withdrawal", "CreditCardPayment"],
+      default: "Manual",
+    },
     refId: { type: Schema.Types.ObjectId },
     balanceAfter: { type: Number },
   },

@@ -35,6 +35,9 @@ export async function POST(request: NextRequest) {
     }
 
     if (direction === "Withdrawal") {
+      if (bankAccount.currentBalance < amount) {
+        throw new Error("The withdrawal amount exceeds this account's available balance.");
+      }
       const debitTx = await BankTransactionModel.recordTransaction({
         user: userId,
         bankAccount: bankAccountId,
@@ -42,7 +45,7 @@ export async function POST(request: NextRequest) {
         amount,
         description: description || `Withdrawal to cash`,
         date,
-        source: "Transfer",
+        source: "Withdrawal",
       });
 
       const creditTx = await CashTransactionModel.recordTransaction({

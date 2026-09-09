@@ -58,7 +58,7 @@ const emptyAccount = (): BankAccountInput & { currentBalance?: number } => ({
   themeColor: COLORS[0],
 });
 export default function BankAccountsPage() {
-  const { accounts, isLoading, isMutating, create, update, remove, transaction, transfer } = useBankAccounts();
+  const { accounts, isLoading, isMutating, create, update, remove, transaction, transfer, withdrawCash } = useBankAccounts();
   const lowBalanceAccounts = React.useMemo(() => {
     return accounts.filter((acc) => acc.minimumBalance !== undefined && acc.currentBalance < acc.minimumBalance);
   }, [accounts]);
@@ -81,6 +81,7 @@ export default function BankAccountsPage() {
   const [accountOpen, setAccountOpen] = React.useState(false);
   const [transactionOpen, setTransactionOpen] = React.useState(false);
   const [transferOpen, setTransferOpen] = React.useState(false);
+  const [cashOutOpen, setCashOutOpen] = React.useState(false);
   const [editingAccount, setEditingAccount] = React.useState<BankAccount | null>(null);
   const [accountForm, setAccountForm] = React.useState<BankAccountInput & { currentBalance?: number }>(emptyAccount());
   const [transactionForm, setTransactionForm] = React.useState({
@@ -108,6 +109,20 @@ export default function BankAccountsPage() {
       setTransferOpen(false);
     } catch (error) {
       toast.error(error instanceof Error ? error.message : "Unable to complete transfer.");
+    }
+  }
+  async function submitCashOut(bankAccountId: string, amount: number, description: string, date: string) {
+    try {
+      await withdrawCash({
+        bankAccountId,
+        amount,
+        description: description || undefined,
+        date: new Date(`${date}T12:00:00`).toISOString(),
+      });
+      toast.success("Cash withdrawal recorded in your Cash Wallet.");
+      setCashOutOpen(false);
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "Unable to withdraw cash.");
     }
   }
   React.useEffect(() => {
@@ -394,6 +409,12 @@ export default function BankAccountsPage() {
           </p>
         </div>
         <div className="flex gap-2">
+          {accounts.length > 0 && (
+            <Button variant="outline" onClick={() => setCashOutOpen(true)}>
+              <Banknote className="size-4" />
+              Cash Out
+            </Button>
+          )}
           {accounts.length > 1 && (
             <Button variant="outline" onClick={() => setTransferOpen(true)}>
               <ArrowRightLeft className="size-4" />
@@ -521,6 +542,12 @@ export default function BankAccountsPage() {
         onOpenChange={setTransferOpen}
         accounts={accounts}
         onSubmit={submitTransfer}
+      />
+      <CashOutDialog
+        open={cashOutOpen}
+        onOpenChange={setCashOutOpen}
+        accounts={accounts}
+        onSubmit={submitCashOut}
       />
       <ConfirmDialog
         open={!!accountToDelete}
@@ -934,6 +961,82 @@ function TransferDialog({
               Cancel
             </Button>
             <Button type="submit">Transfer</Button>
+          </DialogFooter>
+        </form>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+function CashOutDialog({
+  open,
+  onOpenChange,
+  accounts,
+  onSubmit,
+}: {
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  accounts: BankAccount[];
+  onSubmit: (bankAccountId: string, amount: number, description: string, date: string) => Promise<void>;
+}) {
+  const [bankAccountId, setBankAccountId] = React.useState("");
+  const [amount, setAmount] = React.useState("");
+  const [description, setDescription] = React.useState("");
+  const [date, setDate] = React.useState(today());
+
+  React.useEffect(() => {
+    if (open) {
+      setBankAccountId("");
+      setAmount("");
+      setDescription("");
+      setDate(today());
+    }
+  }, [open]);
+
+  async function handleSubmit(event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const value = Number(amount);
+    if (!bankAccountId) return toast.error("Choose the account to withdraw from.");
+    if (!Number.isFinite(value) || value <= 0) return toast.error("Enter a valid withdrawal amount.");
+    await onSubmit(bankAccountId, value, description, date);
+  }
+
+  return (
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <DialogContent className="sm:max-w-md">
+        <DialogHeader>
+          <DialogTitle>Cash out from bank</DialogTitle>
+          <DialogDescription>Move money from a bank account into your Cash Wallet.</DialogDescription>
+        </DialogHeader>
+        <form className="grid gap-4" onSubmit={handleSubmit}>
+          <div className="grid gap-2">
+            <Label>Withdraw from</Label>
+            <Select value={bankAccountId} onValueChange={(value) => setBankAccountId(value ?? "")}>
+              <SelectTrigger className="w-full"><SelectValue placeholder="Choose a bank account" /></SelectTrigger>
+              <SelectContent>
+                {accounts.map((account) => (
+                  <SelectItem key={account.id} value={account.id}>
+                    {account.accountName ? `${account.bankName} (${account.accountName})` : account.bankName} · Balance: ₹{account.currentBalance.toLocaleString()}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          </div>
+          <div className="grid gap-2">
+            <Label>Amount</Label>
+            <Input type="number" min="0.01" step="0.01" value={amount} onChange={(event) => setAmount(event.target.value)} required />
+          </div>
+          <div className="grid gap-2">
+            <Label>Description (optional)</Label>
+            <Input value={description} onChange={(event) => setDescription(event.target.value)} placeholder="e.g. ATM withdrawal" />
+          </div>
+          <div className="grid gap-2">
+            <Label>Date</Label>
+            <Input type="date" value={date} onChange={(event) => setDate(event.target.value)} required />
+          </div>
+          <DialogFooter>
+            <Button type="button" variant="outline" onClick={() => onOpenChange(false)}>Cancel</Button>
+            <Button type="submit"><Banknote />Cash out</Button>
           </DialogFooter>
         </form>
       </DialogContent>
