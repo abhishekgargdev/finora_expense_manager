@@ -6,6 +6,7 @@ import {
   ArrowDownRight,
   ArrowRightLeft,
   ArrowUpRight,
+  Banknote,
   Building2,
   ChevronLeft,
   Landmark,
