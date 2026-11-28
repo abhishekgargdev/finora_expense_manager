@@ -30,7 +30,9 @@ export type CardBill = {
   paidAmount?: number;
 };
 export type BankAccount = { id: string; name: string; last4Digits?: string };
-export type CardInput = Omit<CreditCard, "id" | "outstanding" | "availableCredit">;
+export type CardInput = Omit<CreditCard, "id" | "outstanding" | "availableCredit"> & {
+  outstanding?: number;
+};
 async function json(response: Response) {
   const payload = await response.json();
   if (!response.ok) throw new Error(payload.error ?? "Something went wrong.");

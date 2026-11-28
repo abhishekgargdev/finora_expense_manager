@@ -55,6 +55,7 @@ const empty = (): CardInput => ({
   billingCycleDay: 1,
   dueDay: 10,
   creditLimit: 0,
+  outstanding: 0,
   themeColor: COLORS[0],
 });
 async function read(response: Response | Promise<Response>) {
@@ -199,6 +200,7 @@ export default function CreditCardsPage() {
       billingCycleDay: card.billingCycleDay,
       dueDay: card.dueDay,
       creditLimit: card.creditLimit,
+      outstanding: card.outstanding,
       themeColor: card.themeColor || COLORS[0],
     });
     setAddOpen(true);
@@ -210,7 +212,7 @@ export default function CreditCardsPage() {
         const payload = await update(editingCard.id, form);
         toast.success("Credit card updated.");
         if (selected && selected.id === editingCard.id) {
-          setSelected(payload.card);
+          await openCard(payload.card);
         }
       } else {
         await create(form);
@@ -866,6 +868,38 @@ function CardDialog({
                 required
               />
             </div>
+          </div>
+          <div className="grid gap-2">
+            <div className="flex items-center justify-between gap-2">
+              <Label htmlFor="card-outstanding">Outstanding balance</Label>
+              {isEdit && (form.outstanding ?? 0) > 0 && (
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="xs"
+                  className="h-6 px-2 text-[11px] font-semibold text-emerald-600 dark:text-emerald-400 border-emerald-500/40 hover:bg-emerald-500/10"
+                  onClick={() => change("outstanding", 0)}
+                >
+                  Settle (₹0)
+                </Button>
+              )}
+            </div>
+            <Input
+              id="card-outstanding"
+              type="number"
+              min="0"
+              step="0.01"
+              value={form.outstanding ?? 0}
+              onChange={(event) =>
+                change("outstanding", event.target.value === "" ? 0 : Number(event.target.value))
+              }
+            />
+            <p className="text-xs text-muted-foreground">
+              Set to 0 if you settled the card balance. Available credit:{" "}
+              <span className="font-semibold text-foreground">
+                ₹{Math.max((form.creditLimit || 0) - (form.outstanding || 0), 0).toLocaleString()}
+              </span>
+            </p>
           </div>
           <div className="grid gap-2">
             <Label>Card color</Label>

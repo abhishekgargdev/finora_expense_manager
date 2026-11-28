@@ -15,6 +15,7 @@ import {
   lendingToRow,
 } from "./sheet-row-mappers";
 import { calculateNextSyncAt } from "./sync-schedule";
+import { buildNewSheetSetupRequests } from "./sheet-formatting";
 
 const SCOPES = ["https://www.googleapis.com/auth/spreadsheets", "https://www.googleapis.com/auth/userinfo.email"];
 
@@ -96,34 +97,66 @@ async function ensureSheetExists(
   spreadsheetId: string,
   sheetName: string,
   headers: string[]
-) {
+): Promise<{ sheetId: number; isNew: boolean }> {
   const meta = await sheets.spreadsheets.get({ spreadsheetId });
   const existing = meta.data.sheets?.find((sheet) => sheet.properties?.title === sheetName);
 
   if (!existing?.properties?.sheetId && existing?.properties?.sheetId !== 0) {
-    await sheets.spreadsheets.batchUpdate({
+    const addRes = await sheets.spreadsheets.batchUpdate({
       spreadsheetId,
       requestBody: {
         requests: [{ addSheet: { properties: { title: sheetName } } }],
       },
     });
+    const newSheetId = addRes.data.replies?.[0]?.addSheet?.properties?.sheetId ?? 0;
     await sheets.spreadsheets.values.update({
       spreadsheetId,
       range: `${quoteSheetName(sheetName)}!A1`,
       valueInputOption: "USER_ENTERED",
       requestBody: { values: [headers] },
     });
-    return;
+    return { sheetId: newSheetId, isNew: true };
   }
 
   const range = `${quoteSheetName(sheetName)}!A1:Z1`;
   const headerRow = await sheets.spreadsheets.values.get({ spreadsheetId, range });
-  if (!headerRow.data.values?.length) {
+  const existingHeaderLen = headerRow.data.values?.[0]?.length ?? 0;
+  if (!headerRow.data.values?.length || existingHeaderLen < headers.length) {
     await sheets.spreadsheets.values.update({
       spreadsheetId,
       range: `${quoteSheetName(sheetName)}!A1`,
       valueInputOption: "USER_ENTERED",
       requestBody: { values: [headers] },
+    });
+  }
+  return { sheetId: existing.properties.sheetId, isNew: false };
+}
+
+async function applyNewSheetFormatting(
+  sheets: ReturnType<typeof google.sheets>,
+  spreadsheetId: string,
+  sheetName: string,
+  sheetId: number,
+  columnCount: number
+) {
+  const meta = await sheets.spreadsheets.get({
+    spreadsheetId,
+    fields: "sheets(properties(sheetId,gridProperties(rowCount)))",
+  });
+  const sheetMeta = meta.data.sheets?.find((s) => s.properties?.sheetId === sheetId);
+  const rowCount = sheetMeta?.properties?.gridProperties?.rowCount ?? 1000;
+
+  const requests = buildNewSheetSetupRequests({
+    sheetId,
+    sheetName,
+    rowCount,
+    columnCount,
+  });
+
+  if (requests.length > 0) {
+    await sheets.spreadsheets.batchUpdate({
+      spreadsheetId,
+      requestBody: { requests },
     });
   }
 }
@@ -188,13 +221,17 @@ export async function syncDataToGoogleSheets(userId: string, integration: Google
   }
 
   for (const [sheetName, items] of expensesBySheet) {
-    await ensureSheetExists(sheets, integration.spreadsheetId, sheetName, headersForModule("expense"));
+    const headers = headersForModule("expense");
+    const { sheetId, isNew } = await ensureSheetExists(sheets, integration.spreadsheetId, sheetName, headers);
     await appendRows(
       sheets,
       integration.spreadsheetId,
       sheetName,
       items.map((item) => item.row)
     );
+    if (isNew) {
+      await applyNewSheetFormatting(sheets, integration.spreadsheetId, sheetName, sheetId, headers.length);
+    }
     items.forEach((item) => synced.expense.add(item.id));
     appended.expense += items.length;
   }
@@ -208,13 +245,17 @@ export async function syncDataToGoogleSheets(userId: string, integration: Google
   }
   if (incomeRows.length) {
     const sheetName = MODULE_SHEET_NAMES.income;
-    await ensureSheetExists(sheets, integration.spreadsheetId, sheetName, headersForModule("income"));
+    const headers = headersForModule("income");
+    const { sheetId, isNew } = await ensureSheetExists(sheets, integration.spreadsheetId, sheetName, headers);
     await appendRows(
       sheets,
       integration.spreadsheetId,
       sheetName,
       incomeRows.map((item) => item.row)
     );
+    if (isNew) {
+      await applyNewSheetFormatting(sheets, integration.spreadsheetId, sheetName, sheetId, headers.length);
+    }
     incomeRows.forEach((item) => synced.income.add(item.id));
     appended.income = incomeRows.length;
   }
@@ -228,13 +269,17 @@ export async function syncDataToGoogleSheets(userId: string, integration: Google
   }
   if (lendingRows.length) {
     const sheetName = MODULE_SHEET_NAMES.lending;
-    await ensureSheetExists(sheets, integration.spreadsheetId, sheetName, headersForModule("lending"));
+    const headers = headersForModule("lending");
+    const { sheetId, isNew } = await ensureSheetExists(sheets, integration.spreadsheetId, sheetName, headers);
     await appendRows(
       sheets,
       integration.spreadsheetId,
       sheetName,
       lendingRows.map((item) => item.row)
     );
+    if (isNew) {
+      await applyNewSheetFormatting(sheets, integration.spreadsheetId, sheetName, sheetId, headers.length);
+    }
     lendingRows.forEach((item) => synced.lending.add(item.id));
     appended.lending = lendingRows.length;
   }
@@ -248,35 +293,84 @@ export async function syncDataToGoogleSheets(userId: string, integration: Google
   }
   if (investmentRows.length) {
     const sheetName = MODULE_SHEET_NAMES.investment;
-    await ensureSheetExists(sheets, integration.spreadsheetId, sheetName, headersForModule("investment"));
+    const headers = headersForModule("investment");
+    const { sheetId, isNew } = await ensureSheetExists(sheets, integration.spreadsheetId, sheetName, headers);
     await appendRows(
       sheets,
       integration.spreadsheetId,
       sheetName,
       investmentRows.map((item) => item.row)
     );
+    if (isNew) {
+      await applyNewSheetFormatting(sheets, integration.spreadsheetId, sheetName, sheetId, headers.length);
+    }
     investmentRows.forEach((item) => synced.investment.add(item.id));
     appended.investment = investmentRows.length;
   }
 
   const bankDocs = await BankAccountModel.find({ user: userId }).sort({ updatedAt: -1 }).lean();
-  const bankRows: { id: string; row: (string | number)[] }[] = [];
-  for (const doc of bankDocs) {
-    const id = String(doc._id);
-    if (synced.bankAccount.has(id)) continue;
-    bankRows.push({ id, row: bankAccountToRow(doc) });
-  }
-  if (bankRows.length) {
+  if (bankDocs.length) {
     const sheetName = MODULE_SHEET_NAMES.bankAccount;
-    await ensureSheetExists(sheets, integration.spreadsheetId, sheetName, headersForModule("bankAccount"));
-    await appendRows(
-      sheets,
-      integration.spreadsheetId,
-      sheetName,
-      bankRows.map((item) => item.row)
-    );
-    bankRows.forEach((item) => synced.bankAccount.add(item.id));
-    appended.bankAccount = bankRows.length;
+    const headers = headersForModule("bankAccount");
+    const { sheetId, isNew } = await ensureSheetExists(sheets, integration.spreadsheetId, sheetName, headers);
+
+    const existingRange = await sheets.spreadsheets.values.get({
+      spreadsheetId: integration.spreadsheetId,
+      range: `${quoteSheetName(sheetName)}!A2:F`,
+    });
+    const existingRows = existingRange.data.values ?? [];
+
+    const bankRowsToAppend: { id: string; row: (string | number)[] }[] = [];
+    const batchValueUpdates: { range: string; values: (string | number)[][] }[] = [];
+
+    for (const doc of bankDocs) {
+      const id = String(doc._id);
+      const rowData = bankAccountToRow(doc);
+
+      if (!synced.bankAccount.has(id)) {
+        bankRowsToAppend.push({ id, row: rowData });
+      } else {
+        // Update matching bank account row in-place so reconciled/updated balances stay current
+        const matchIdx = existingRows.findIndex(
+          (r) =>
+            String(r[0] ?? "") === doc.bankName &&
+            String(r[1] ?? "") === (doc.accountName ?? "") &&
+            String(r[3] ?? "") === (doc.last4Digits ?? "")
+        );
+        if (matchIdx !== -1) {
+          const sheetRowNum = matchIdx + 2;
+          batchValueUpdates.push({
+            range: `${quoteSheetName(sheetName)}!A${sheetRowNum}:F${sheetRowNum}`,
+            values: [rowData],
+          });
+        }
+      }
+    }
+
+    if (batchValueUpdates.length) {
+      await sheets.spreadsheets.values.batchUpdate({
+        spreadsheetId: integration.spreadsheetId,
+        requestBody: {
+          valueInputOption: "USER_ENTERED",
+          data: batchValueUpdates,
+        },
+      });
+    }
+
+    if (bankRowsToAppend.length) {
+      await appendRows(
+        sheets,
+        integration.spreadsheetId,
+        sheetName,
+        bankRowsToAppend.map((item) => item.row)
+      );
+      bankRowsToAppend.forEach((item) => synced.bankAccount.add(item.id));
+      appended.bankAccount = bankRowsToAppend.length;
+    }
+
+    if (isNew) {
+      await applyNewSheetFormatting(sheets, integration.spreadsheetId, sheetName, sheetId, headers.length);
+    }
   }
 
   integration.syncedRecordIds = {

@@ -14,6 +14,18 @@ export type InvestmentType =
   | "Bank RD Plan"
   | "Other";
 
+export interface IInvestmentAIAnalysis {
+  estimatedCurrentValue?: number;
+  profitLossGain?: number;
+  returnPercentage?: number;
+  recommendation?: "CONTINUE" | "STOP" | "MONITOR";
+  recommendationLabel?: string;
+  confidence?: string;
+  summary?: string;
+  detailedAnalysis?: string;
+  checkedAt?: Date;
+}
+
 export interface IInvestment {
   user: Types.ObjectId;
   type: InvestmentType;
@@ -22,6 +34,7 @@ export interface IInvestment {
   currentValue?: number;
   date: Date;
   note?: string;
+  aiAnalysis?: IInvestmentAIAnalysis;
   
   // Fixed-Tenure details
   category: "Market-Linked" | "Fixed-Tenure";
@@ -126,6 +139,17 @@ const investmentSchema = new Schema<InvestmentDocument>(
     },
     actualMaturityAmount: { type: Number },
     actualClosureDate: { type: Date },
+    aiAnalysis: {
+      estimatedCurrentValue: { type: Number },
+      profitLossGain: { type: Number },
+      returnPercentage: { type: Number },
+      recommendation: { type: String, enum: ["CONTINUE", "STOP", "MONITOR"] },
+      recommendationLabel: { type: String },
+      confidence: { type: String },
+      summary: { type: String },
+      detailedAnalysis: { type: String },
+      checkedAt: { type: Date },
+    },
   },
   { timestamps: true }
 );

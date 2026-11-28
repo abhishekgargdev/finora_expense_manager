@@ -73,14 +73,29 @@ export function investmentToRow(doc: {
   currentValue?: number;
   date: Date;
   note?: string;
+  aiAnalysis?: {
+    recommendation?: string;
+    recommendationLabel?: string;
+    summary?: string;
+  };
 }) {
+  const currentValue = doc.currentValue ?? doc.amountInvested;
+  const profitLoss = Math.round((currentValue - doc.amountInvested) * 100) / 100;
+  const gainPct = doc.amountInvested > 0 ? Math.round(((profitLoss / doc.amountInvested) * 100) * 100) / 100 : 0;
+  const aiText = doc.aiAnalysis?.recommendationLabel
+    ? `${doc.aiAnalysis.recommendationLabel}${doc.aiAnalysis.summary ? ` - ${doc.aiAnalysis.summary}` : ""}`
+    : doc.aiAnalysis?.recommendation ?? "";
+
   return [
     doc.type,
     doc.name ?? "",
     doc.amountInvested,
-    doc.currentValue ?? doc.amountInvested,
+    currentValue,
     formatDate(doc.date),
     doc.note ?? "",
+    profitLoss,
+    `${gainPct >= 0 ? "+" : ""}${gainPct}%`,
+    aiText,
   ];
 }
 

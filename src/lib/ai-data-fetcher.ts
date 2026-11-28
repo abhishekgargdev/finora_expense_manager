@@ -11,6 +11,9 @@ export interface AIFinancialProfile {
     totalIncome: number;
     totalExpenses: number;
     totalInvested: number;
+    totalInvestmentCurrentValue: number;
+    totalInvestmentProfitLoss: number;
+    totalInvestmentProfitLossPercentage: number;
     netSavings: number;
     savingsRatePercentage: number;
     bankBalance: number;
@@ -45,12 +48,24 @@ export interface AIFinancialProfile {
     name?: string;
     amountInvested: number;
     currentValue?: number;
+    profitLoss: number;
+    profitLossPercentage: number;
+    profitLossStatus: "Profit" | "Loss" | "Break-Even";
     date: string;
     category: string;
     status: string;
     interestRate?: number;
     maturityDate?: string;
     note?: string;
+    aiAnalysis?: {
+      recommendation?: string;
+      recommendationLabel?: string;
+      estimatedCurrentValue?: number;
+      profitLossGain?: number;
+      returnPercentage?: number;
+      summary?: string;
+      checkedAt?: string;
+    };
   }>;
 }
 
@@ -144,18 +159,50 @@ export async function getFinancialDataForAI(userId: string): Promise<AIFinancial
   const recurringInvested = contributions.reduce((sum, c) => sum + (c.amount || 0), 0);
   const totalInvested = lumpsumInvested + recurringInvested;
 
-  const formattedInvestments = investments.map((inv) => ({
-    type: inv.type,
-    name: inv.name || inv.planName,
-    amountInvested: inv.amountInvested,
-    currentValue: inv.currentValue,
-    date: inv.date ? new Date(inv.date).toISOString().split("T")[0] : "",
-    category: inv.category,
-    status: inv.status || "Active",
-    interestRate: inv.interestRate,
-    maturityDate: inv.maturityDate ? new Date(inv.maturityDate).toISOString().split("T")[0] : undefined,
-    note: inv.note,
-  }));
+  const formattedInvestments = investments.map((inv) => {
+    const invested = Number(inv.amountInvested || 0);
+    const current = Number(inv.currentValue ?? invested);
+    const profitLoss = Math.round((current - invested) * 100) / 100;
+    const profitLossPercentage =
+      invested > 0 ? Math.round(((profitLoss / invested) * 100) * 100) / 100 : 0;
+    const profitLossStatus: "Profit" | "Loss" | "Break-Even" =
+      profitLoss > 0 ? "Profit" : profitLoss < 0 ? "Loss" : "Break-Even";
+
+    return {
+      type: inv.type,
+      name: inv.name || inv.planName,
+      amountInvested: invested,
+      currentValue: current,
+      profitLoss,
+      profitLossPercentage,
+      profitLossStatus,
+      date: inv.date ? new Date(inv.date).toISOString().split("T")[0] : "",
+      category: inv.category,
+      status: inv.status || "Active",
+      interestRate: inv.interestRate,
+      maturityDate: inv.maturityDate ? new Date(inv.maturityDate).toISOString().split("T")[0] : undefined,
+      note: inv.note,
+      aiAnalysis: inv.aiAnalysis?.recommendation
+        ? {
+            recommendation: inv.aiAnalysis.recommendation,
+            recommendationLabel: inv.aiAnalysis.recommendationLabel,
+            estimatedCurrentValue: inv.aiAnalysis.estimatedCurrentValue,
+            profitLossGain: inv.aiAnalysis.profitLossGain,
+            returnPercentage: inv.aiAnalysis.returnPercentage,
+            summary: inv.aiAnalysis.summary,
+            checkedAt: inv.aiAnalysis.checkedAt
+              ? new Date(inv.aiAnalysis.checkedAt).toISOString().split("T")[0]
+              : undefined,
+          }
+        : undefined,
+    };
+  });
+
+  const totalInvestmentCurrentValue = formattedInvestments.reduce((sum, inv) => sum + inv.currentValue, 0);
+  const totalInvestmentProfitLoss =
+    Math.round((totalInvestmentCurrentValue - totalInvested) * 100) / 100;
+  const totalInvestmentProfitLossPercentage =
+    totalInvested > 0 ? Math.round(((totalInvestmentProfitLoss / totalInvested) * 100) * 100) / 100 : 0;
 
   // 4. Balances
   const bankBalance = bankAccounts.reduce((sum, acc) => sum + (acc.currentBalance || 0), 0);
@@ -170,6 +217,9 @@ export async function getFinancialDataForAI(userId: string): Promise<AIFinancial
       totalIncome,
       totalExpenses,
       totalInvested,
+      totalInvestmentCurrentValue,
+      totalInvestmentProfitLoss,
+      totalInvestmentProfitLossPercentage,
       netSavings,
       savingsRatePercentage: Math.round(savingsRatePercentage * 100) / 100,
       bankBalance,

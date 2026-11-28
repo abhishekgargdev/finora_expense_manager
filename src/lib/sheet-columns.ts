@@ -1,7 +1,7 @@
 export const SHEET_COLUMNS = {
   expense: ["Amount", "Source", "Category", "Date", "Note", "Payment Mode"],
   income: ["Amount", "Source", "Category", "Date", "Note", "Payment Mode"],
-  investment: ["Type", "Name", "Amount Invested", "Current Value", "Date", "Note"],
+  investment: ["Type", "Name", "Amount Invested", "Current Value", "Date", "Note", "Profit / Loss", "Gain (%)", "AI Recommendation"],
   lending: ["Person", "Type", "Amount", "Amount Returned", "Status", "Date", "Due Date", "Note"],
   bankAccount: ["Bank Name", "Account Name", "Account Type", "Last 4 Digits", "Current Balance", "Opening Balance"],
 } as const;

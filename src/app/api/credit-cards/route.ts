@@ -51,8 +51,27 @@ export async function POST(request: NextRequest) {
   try {
     await connect();
     const userId = await getUserId();
-    const card = await CreditCardModel.create({ ...parseCard(await request.json()), user: userId });
-    return NextResponse.json({ card: serializeCard(card) }, { status: 201 });
+    const body = await request.json();
+    const card = await CreditCardModel.create({ ...parseCard(body), user: userId });
+    let initialOutstanding = 0;
+    if (body.outstanding !== undefined && body.outstanding !== null && body.outstanding !== "") {
+      const value = Number(body.outstanding);
+      if (!Number.isFinite(value) || value < 0) {
+        throw new Error("Outstanding balance must be a valid non-negative number.");
+      }
+      if (value > 0) {
+        await CreditCardTransactionModel.create({
+          user: userId,
+          creditCard: card._id,
+          amount: value,
+          description: "Opening balance",
+          date: new Date(),
+          billed: false,
+        });
+        initialOutstanding = value;
+      }
+    }
+    return NextResponse.json({ card: serializeCard(card, initialOutstanding) }, { status: 201 });
   } catch (error) {
     if (error instanceof Response) return error;
     return NextResponse.json(

@@ -239,11 +239,14 @@ export default function InvestmentsPage() {
     estimatedCurrentValue: number;
     estimatedReturnPercentage: number;
     estimatedGain: number;
+    profitLoss?: number;
+    profitLossStatus?: "Profit" | "Loss" | "Break-Even";
     recommendation: "CONTINUE" | "STOP" | "MONITOR";
     recommendationLabel: string;
     confidence: string;
     summary: string;
     detailedAnalysis: string;
+    checkedAt?: string;
   };
 
   const [aiLoading, setAiLoading] = React.useState(false);
@@ -255,11 +258,22 @@ export default function InvestmentsPage() {
   const [tableAiLoading, setTableAiLoading] = React.useState(false);
   const [isUpdatingFromAi, setIsUpdatingFromAi] = React.useState(false);
 
-  async function fetchAiValuation(name: string, type: string, amountInvested: number, date?: string, note?: string) {
+  async function fetchAiValuation(params: {
+    investmentId?: string;
+    name: string;
+    type: string;
+    category?: string;
+    amountInvested: number;
+    currentValue?: number;
+    interestRate?: number;
+    tenure?: string;
+    date?: string;
+    note?: string;
+  }) {
     const res = await fetch("/api/investments/ai-valuation", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ name, type, amountInvested, date, note }),
+      body: JSON.stringify(params),
     });
     const json = await res.json();
     if (!res.ok) throw new Error(json.error || "Failed to fetch AI valuation.");
@@ -267,17 +281,37 @@ export default function InvestmentsPage() {
   }
 
   async function handleModalAiEstimate() {
-    const name = form.name.trim();
-    const amount = Number(form.amountInvested);
-    if (!name) return toast.error("Please enter asset/fund name first.");
+    const name =
+      form.category === "Fixed-Tenure"
+        ? form.planName.trim() || `${form.institution.trim()} ${form.type}`.trim()
+        : form.name.trim();
+    const amount =
+      form.category === "Fixed-Tenure" && form.investmentMode === "Lumpsum"
+        ? Number(form.principalAmount || form.amountInvested)
+        : Number(form.amountInvested);
+    if (!name) return toast.error("Please enter asset/fund or plan name first.");
     if (!Number.isFinite(amount) || amount <= 0) return toast.error("Please enter a valid invested amount.");
 
     setAiLoading(true);
     setModalAiValuation(null);
     try {
-      const val = await fetchAiValuation(name, form.type, amount, form.date, form.note);
+      const val = await fetchAiValuation({
+        investmentId: editing?.id,
+        name,
+        type: form.type,
+        category: form.category,
+        amountInvested: amount,
+        currentValue: form.currentValue ? Number(form.currentValue) : undefined,
+        interestRate: form.interestRate ? Number(form.interestRate) : undefined,
+        tenure: form.tenureValue ? `${form.tenureValue} ${form.tenureUnit}` : undefined,
+        date: form.category === "Fixed-Tenure" ? form.startDate : form.date,
+        note: form.note,
+      });
       setModalAiValuation(val);
-      toast.success("AI Valuation & Recommendation generated.");
+      if (editing?.id) {
+        await refetch();
+      }
+      toast.success("AI Valuation & P&L analysis saved.");
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "Unable to estimate value.");
     } finally {
@@ -291,14 +325,20 @@ export default function InvestmentsPage() {
     setAiAdviceOpen(true);
     setTableAiLoading(true);
     try {
-      const val = await fetchAiValuation(
-        holding.name || holding.type,
-        holding.type,
-        holding.amountInvested,
-        holding.date,
-        holding.note || undefined
-      );
+      const val = await fetchAiValuation({
+        investmentId: holding.id,
+        name: holding.name || holding.planName || `${holding.institution ?? ""} ${holding.type}`.trim(),
+        type: holding.type,
+        category: holding.category ?? "Market-Linked",
+        amountInvested: holding.amountInvested,
+        currentValue: holding.currentValue,
+        interestRate: holding.interestRate,
+        tenure: holding.tenureValue ? `${holding.tenureValue} ${holding.tenureUnit}` : undefined,
+        date: holding.startDate || holding.date,
+        note: holding.note || undefined,
+      });
       setTableAiValuation(val);
+      await refetch();
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "Unable to load AI advisory.");
     } finally {
@@ -310,7 +350,20 @@ export default function InvestmentsPage() {
     if (!selectedHoldingForAi || !tableAiValuation) return;
     setIsUpdatingFromAi(true);
     try {
-      await update(selectedHoldingForAi.id, { currentValue: tableAiValuation.estimatedCurrentValue });
+      await update(selectedHoldingForAi.id, {
+        currentValue: tableAiValuation.estimatedCurrentValue,
+        aiAnalysis: {
+          estimatedCurrentValue: tableAiValuation.estimatedCurrentValue,
+          profitLossGain: tableAiValuation.estimatedGain,
+          returnPercentage: tableAiValuation.estimatedReturnPercentage,
+          recommendation: tableAiValuation.recommendation,
+          recommendationLabel: tableAiValuation.recommendationLabel,
+          confidence: tableAiValuation.confidence,
+          summary: tableAiValuation.summary,
+          detailedAnalysis: tableAiValuation.detailedAnalysis,
+          checkedAt: tableAiValuation.checkedAt || new Date().toISOString(),
+        },
+      });
       toast.success(`Current value updated to ₹${tableAiValuation.estimatedCurrentValue.toLocaleString()}`);
       await refetch();
       setAiAdviceOpen(false);
@@ -327,6 +380,8 @@ export default function InvestmentsPage() {
     netReturnPercentage: number;
     totalInvested: number;
     totalCurrentValue: number;
+    totalProfitLoss?: number;
+    totalProfitLossPercentage?: number;
     portfolioSummary: string;
     diversificationRating: string;
     topActionables: string[];
@@ -335,8 +390,12 @@ export default function InvestmentsPage() {
       name: string;
       recommendation: "CONTINUE" | "STOP" | "MONITOR";
       recommendationLabel: string;
+      amountInvested?: number;
       oldCurrentValue?: number;
       estimatedCurrentValue: number;
+      profitLossGain?: number;
+      profitLossPercentage?: number;
+      profitLossStatus?: "Profit" | "Loss" | "Break-Even";
       rationale: string;
     }[];
   };
@@ -363,7 +422,8 @@ export default function InvestmentsPage() {
       const json = await res.json();
       if (!res.ok) throw new Error(json.error || "Portfolio audit failed.");
       setPortfolioAuditResult(json.audit);
-      toast.success("AI Portfolio Audit completed!");
+      await refetch();
+      toast.success("AI Portfolio Audit completed & saved!");
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "Unable to perform portfolio audit.");
     } finally {
@@ -620,6 +680,20 @@ export default function InvestmentsPage() {
           payload.actualClosureDate = new Date(`${form.actualClosureDate}T12:00:00`).toISOString();
         }
       }
+    }
+
+    if (modalAiValuation) {
+      payload.aiAnalysis = {
+        estimatedCurrentValue: modalAiValuation.estimatedCurrentValue,
+        profitLossGain: modalAiValuation.estimatedGain,
+        returnPercentage: modalAiValuation.estimatedReturnPercentage,
+        recommendation: modalAiValuation.recommendation,
+        recommendationLabel: modalAiValuation.recommendationLabel,
+        confidence: modalAiValuation.confidence,
+        summary: modalAiValuation.summary,
+        detailedAnalysis: modalAiValuation.detailedAnalysis,
+        checkedAt: modalAiValuation.checkedAt || new Date().toISOString(),
+      };
     }
 
     try {
@@ -1010,6 +1084,7 @@ export default function InvestmentsPage() {
                         onMarkPaid={openMarkPaid}
                         onRevertPaid={setContributionToRevert}
                         onBoost={openBoost}
+                        onAiAdvice={openAiAdvice}
                       />
                     ))}
                   </div>
@@ -1142,6 +1217,7 @@ export default function InvestmentsPage() {
                   onMarkPaid={openMarkPaid}
                   onRevertPaid={setContributionToRevert}
                   onBoost={openBoost}
+                  onAiAdvice={openAiAdvice}
                 />
               ))}
             </div>
@@ -1277,10 +1353,16 @@ export default function InvestmentsPage() {
                         </span>
                       </div>
 
-                      <div className="grid grid-cols-2 gap-2 bg-background/60 p-2.5 rounded-lg border border-border/40">
+                      <div className="grid grid-cols-3 gap-2 bg-background/60 p-2.5 rounded-lg border border-border/40">
                         <div>
                           <span className="text-[10px] text-muted-foreground block uppercase font-medium">Est. Current Value</span>
                           <span className="font-bold text-sm text-foreground">₹{modalAiValuation.estimatedCurrentValue.toLocaleString()}</span>
+                        </div>
+                        <div>
+                          <span className="text-[10px] text-muted-foreground block uppercase font-medium">Profit / Loss Gain</span>
+                          <span className={`font-bold text-sm ${modalAiValuation.estimatedGain >= 0 ? "text-emerald-600 dark:text-emerald-400" : "text-destructive"}`}>
+                            {modalAiValuation.estimatedGain >= 0 ? "+" : ""}₹{modalAiValuation.estimatedGain.toLocaleString()}
+                          </span>
                         </div>
                         <div>
                           <span className="text-[10px] text-muted-foreground block uppercase font-medium">Est. Return %</span>
@@ -1940,7 +2022,7 @@ export default function InvestmentsPage() {
               </div>
 
               {/* Metrics Grid */}
-              <div className="grid grid-cols-3 gap-2 bg-muted/40 p-3 rounded-lg border border-border">
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 bg-muted/40 p-3 rounded-lg border border-border">
                 <div>
                   <span className="text-[10px] text-muted-foreground block uppercase font-medium">Invested Amount</span>
                   <span className="font-bold text-sm text-foreground">₹{selectedHoldingForAi?.amountInvested.toLocaleString()}</span>
@@ -1948,6 +2030,12 @@ export default function InvestmentsPage() {
                 <div>
                   <span className="text-[10px] text-muted-foreground block uppercase font-medium">Est. Current Value</span>
                   <span className="font-bold text-sm text-primary">₹{tableAiValuation.estimatedCurrentValue.toLocaleString()}</span>
+                </div>
+                <div>
+                  <span className="text-[10px] text-muted-foreground block uppercase font-medium">Profit / Loss Gain</span>
+                  <span className={`font-bold text-sm ${tableAiValuation.estimatedGain >= 0 ? "text-emerald-600 dark:text-emerald-400" : "text-destructive"}`}>
+                    {tableAiValuation.estimatedGain >= 0 ? "+" : ""}₹{tableAiValuation.estimatedGain.toLocaleString()}
+                  </span>
                 </div>
                 <div>
                   <span className="text-[10px] text-muted-foreground block uppercase font-medium">Est. Return %</span>
@@ -2096,6 +2184,7 @@ export default function InvestmentsPage() {
                           <TableHead className="text-xs font-semibold">Holding Name</TableHead>
                           <TableHead className="text-xs font-semibold text-right">Old (Current) Value</TableHead>
                           <TableHead className="text-xs font-semibold text-right">New AI Est. Value</TableHead>
+                          <TableHead className="text-xs font-semibold text-right">Est. Profit / Loss</TableHead>
                           <TableHead className="text-xs font-semibold text-right">Value Change</TableHead>
                           <TableHead className="text-xs font-semibold">AI Recommendation</TableHead>
                           <TableHead className="text-xs font-semibold text-center">Status / Action</TableHead>
@@ -2107,6 +2196,11 @@ export default function InvestmentsPage() {
                           const holdingInDb = investments.find((inv) => inv.id === rec.id);
                           const oldVal = holdingInDb ? (holdingInDb.currentValue ?? holdingInDb.amountInvested) : (rec.oldCurrentValue ?? 0);
                           const newVal = rec.estimatedCurrentValue || oldVal;
+                          const investedVal = holdingInDb ? holdingInDb.amountInvested : (rec.amountInvested ?? 0);
+                          const profitLossVal = rec.profitLossGain ?? (newVal - investedVal);
+                          const profitLossPct =
+                            rec.profitLossPercentage ??
+                            (investedVal > 0 ? Number(((profitLossVal / investedVal) * 100).toFixed(2)) : 0);
                           const diff = newVal - oldVal;
                           const isUpdated = !!updatedHoldingIds[rec.id];
 
@@ -2123,6 +2217,14 @@ export default function InvestmentsPage() {
                               </TableCell>
                               <TableCell className="text-right font-bold text-xs text-primary">
                                 ₹{newVal.toLocaleString()}
+                              </TableCell>
+                              <TableCell className="text-right text-xs">
+                                <div className={`font-semibold ${profitLossVal >= 0 ? "text-emerald-600 dark:text-emerald-400" : "text-destructive"}`}>
+                                  {profitLossVal >= 0 ? "+" : ""}₹{profitLossVal.toLocaleString()}
+                                </div>
+                                <div className={`text-[10px] ${profitLossVal >= 0 ? "text-emerald-600/80 dark:text-emerald-400/80" : "text-destructive/80"}`}>
+                                  ({profitLossPct >= 0 ? "+" : ""}{profitLossPct}%)
+                                </div>
                               </TableCell>
                               <TableCell className="text-right text-xs">
                                 <span
@@ -2245,6 +2347,7 @@ type CardProps = {
   onMarkPaid: (c: ContributionEntry, parent: InvestmentEntry) => void;
   onRevertPaid: (c: ContributionEntry) => void;
   onBoost: (item: InvestmentEntry) => void;
+  onAiAdvice: (item: InvestmentEntry) => void;
 };
 
 function FixedTenureCard({
@@ -2258,6 +2361,7 @@ function FixedTenureCard({
   onMarkPaid,
   onRevertPaid,
   onBoost,
+  onAiAdvice,
 }: CardProps) {
   const daysLeft = daysToMaturity(item.maturityDate!);
   const progressVal = tenureProgressPercent(item.startDate!, item.maturityDate!);
@@ -2290,6 +2394,14 @@ function FixedTenureCard({
           </div>
 
           <div className="flex items-center gap-1.5 shrink-0">
+            <Button
+              variant="outline"
+              size="xs"
+              className="h-7 px-2 border-emerald-500/30 text-emerald-600 dark:text-emerald-400 hover:bg-emerald-500/10 flex items-center gap-1 text-[11px] font-semibold"
+              onClick={() => onAiAdvice(item)}
+            >
+              <Sparkles className="size-3" /> AI Check
+            </Button>
             <Button
               variant="outline"
               size="xs"
@@ -2337,6 +2449,30 @@ function FixedTenureCard({
               #{item.accountOrPolicyNumber}
             </span>
           )}
+          {item.aiAnalysis?.recommendation && (
+            <Tooltip>
+              <TooltipTrigger
+                render={
+                  <span
+                    className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full font-semibold text-[10px] cursor-help ${
+                      item.aiAnalysis.recommendation === "CONTINUE"
+                        ? "bg-emerald-500/15 text-emerald-600 dark:text-emerald-400"
+                        : item.aiAnalysis.recommendation === "STOP"
+                        ? "bg-destructive/15 text-destructive"
+                        : "bg-amber-500/15 text-amber-600 dark:text-amber-400"
+                    }`}
+                  />
+                }
+              >
+                <Brain className="size-2.5" />
+                AI: {item.aiAnalysis.recommendation}
+              </TooltipTrigger>
+              <TooltipContent className="max-w-xs">
+                <p className="font-semibold">{item.aiAnalysis.recommendationLabel}</p>
+                {item.aiAnalysis.summary && <p className="mt-1 text-xs">{item.aiAnalysis.summary}</p>}
+              </TooltipContent>
+            </Tooltip>
+          )}
         </div>
       </div>
 
@@ -2383,6 +2519,18 @@ function FixedTenureCard({
             <MoneyText value={item.currentValue || 0} />
           </span>
         </div>
+        {(() => {
+          const pl = item.profitLoss ?? (item.currentValue - item.amountInvested);
+          const plPct = item.profitLossPercentage ?? (item.amountInvested > 0 ? (pl / item.amountInvested) * 100 : 0);
+          return (
+            <div className="col-span-2 flex items-center justify-between pt-1 border-t border-border/50">
+              <span className="text-muted-foreground text-[10px] uppercase font-medium">Current Profit / Loss</span>
+              <span className={`font-bold text-xs ${pl >= 0 ? "text-emerald-600 dark:text-emerald-400" : "text-destructive"}`}>
+                {pl >= 0 ? "+" : ""}₹{pl.toLocaleString()} ({plPct >= 0 ? "+" : ""}{plPct.toFixed(1)}%)
+              </span>
+            </div>
+          );
+        })()}
       </div>
 
       {/* Progress section */}
@@ -2530,6 +2678,30 @@ function MarketLinkedTableRow({
         <TableCell>
           <div className="font-medium text-xs sm:text-sm">{item.name || "Untitled"}</div>
           {item.note && <div className="max-w-40 truncate text-xs text-muted-foreground">{item.note}</div>}
+          {item.aiAnalysis?.recommendation && (
+            <Tooltip>
+              <TooltipTrigger
+                render={
+                  <span
+                    className={`mt-1 inline-flex items-center gap-1 px-1.5 py-0.5 rounded font-semibold text-[10px] cursor-help ${
+                      item.aiAnalysis.recommendation === "CONTINUE"
+                        ? "bg-emerald-500/15 text-emerald-600 dark:text-emerald-400"
+                        : item.aiAnalysis.recommendation === "STOP"
+                        ? "bg-destructive/15 text-destructive"
+                        : "bg-amber-500/15 text-amber-600 dark:text-amber-400"
+                    }`}
+                  />
+                }
+              >
+                <Brain className="size-2.5" />
+                AI: {item.aiAnalysis.recommendation}
+              </TooltipTrigger>
+              <TooltipContent className="max-w-xs">
+                <p className="font-semibold">{item.aiAnalysis.recommendationLabel}</p>
+                {item.aiAnalysis.summary && <p className="mt-1 text-xs">{item.aiAnalysis.summary}</p>}
+              </TooltipContent>
+            </Tooltip>
+          )}
         </TableCell>
         <TableCell className="text-xs sm:text-sm">{format(new Date(item.date), "dd MMM yyyy")}</TableCell>
         <TableCell className="text-right text-xs sm:text-sm">
@@ -2540,6 +2712,12 @@ function MarketLinkedTableRow({
         </TableCell>
         <TableCell className="text-right text-xs sm:text-sm">
           <MoneyText value={difference} variant={difference >= 0 ? "positive" : "negative"} />
+          <div className={`text-[10px] font-medium ${difference >= 0 ? "text-emerald-600 dark:text-emerald-400" : "text-destructive"}`}>
+            {(() => {
+              const pct = item.profitLossPercentage ?? (item.amountInvested > 0 ? (difference / item.amountInvested) * 100 : 0);
+              return `(${pct >= 0 ? "+" : ""}${pct.toFixed(1)}%)`;
+            })()}
+          </div>
         </TableCell>
         <TableCell>
           <div className="flex items-center gap-1">

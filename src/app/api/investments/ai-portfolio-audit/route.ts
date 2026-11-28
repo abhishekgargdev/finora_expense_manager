@@ -124,16 +124,76 @@ Evaluate overall portfolio allocation, calculate Health Score (0-100), top actio
 
     const parsed = extractJsonObject(rawResult);
 
-    const invMap: Record<string, number> = {};
+    const invMap: Record<string, { currentValue: number; amountInvested: number }> = {};
     holdingsData.forEach((h: any) => {
-      invMap[h.id] = h.currentValue;
+      invMap[h.id] = { currentValue: h.currentValue, amountInvested: h.amountInvested };
     });
+
+    const checkedAt = new Date();
+    const recommendations = Array.isArray(parsed.holdingRecommendations)
+      ? parsed.holdingRecommendations.map((rec: any) => {
+          const holding = invMap[rec.id];
+          const amountInvested = holding ? holding.amountInvested : 0;
+          const oldCurrentValue = holding ? holding.currentValue : Number(rec.estimatedCurrentValue) || 0;
+          const estimatedCurrentValue = Math.round(Number(rec.estimatedCurrentValue) || oldCurrentValue);
+          const profitLossGain = Math.round((estimatedCurrentValue - amountInvested) * 100) / 100;
+          const profitLossPercentage =
+            amountInvested > 0 ? Number(((profitLossGain / amountInvested) * 100).toFixed(2)) : 0;
+          const profitLossStatus: "Profit" | "Loss" | "Break-Even" =
+            profitLossGain > 0 ? "Profit" : profitLossGain < 0 ? "Loss" : "Break-Even";
+          const recommendation = ["CONTINUE", "STOP", "MONITOR"].includes(rec.recommendation)
+            ? rec.recommendation
+            : "MONITOR";
+
+          return {
+            ...rec,
+            recommendation,
+            amountInvested,
+            oldCurrentValue,
+            estimatedCurrentValue,
+            profitLossGain,
+            profitLossPercentage,
+            profitLossStatus,
+          };
+        })
+      : [];
+
+    // Persist AI check and profit/loss gain metadata onto each matching Investment document
+    if (recommendations.length > 0) {
+      await Promise.all(
+        recommendations.map((rec: any) => {
+          if (!rec.id) return Promise.resolve();
+          return InvestmentModel.updateOne(
+            { _id: rec.id, user: userId },
+            {
+              $set: {
+                aiAnalysis: {
+                  estimatedCurrentValue: rec.estimatedCurrentValue,
+                  profitLossGain: rec.profitLossGain,
+                  returnPercentage: rec.profitLossPercentage,
+                  recommendation: rec.recommendation,
+                  recommendationLabel: rec.recommendationLabel,
+                  summary: rec.rationale,
+                  checkedAt,
+                },
+              },
+            }
+          ).catch(() => null);
+        })
+      );
+    }
+
+    const totalProfitLoss = Math.round((totalCurrentValue - totalInvested) * 100) / 100;
+    const totalProfitLossPercentage =
+      totalInvested > 0 ? Number(((totalProfitLoss / totalInvested) * 100).toFixed(2)) : 0;
 
     const auditResult = {
       healthScore: Math.min(100, Math.max(0, Number(parsed.healthScore) || 80)),
       netReturnPercentage: Number(parsed.netReturnPercentage ?? overallReturnPercentage),
       totalInvested,
       totalCurrentValue,
+      totalProfitLoss,
+      totalProfitLossPercentage,
       portfolioSummary:
         typeof parsed.portfolioSummary === "string"
           ? parsed.portfolioSummary
@@ -144,13 +204,7 @@ Evaluate overall portfolio allocation, calculate Health Score (0-100), top actio
       topActionables: Array.isArray(parsed.topActionables)
         ? parsed.topActionables
         : ["Rebalance underperforming funds into index funds.", "Continue regular SIPs in high-performing assets."],
-      holdingRecommendations: Array.isArray(parsed.holdingRecommendations)
-        ? parsed.holdingRecommendations.map((rec: any) => ({
-            ...rec,
-            oldCurrentValue: invMap[rec.id] !== undefined ? invMap[rec.id] : Number(rec.estimatedCurrentValue) || 0,
-            estimatedCurrentValue: Number(rec.estimatedCurrentValue) || 0,
-          }))
-        : [],
+      holdingRecommendations: recommendations,
     };
 
     return NextResponse.json({ audit: auditResult });

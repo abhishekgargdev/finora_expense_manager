@@ -64,6 +64,9 @@ export async function POST(request: NextRequest) {
     }
     if (includeInvestments) {
       filteredData.summary.totalInvested = financialData.summary.totalInvested;
+      filteredData.summary.totalInvestmentCurrentValue = financialData.summary.totalInvestmentCurrentValue;
+      filteredData.summary.totalInvestmentProfitLoss = financialData.summary.totalInvestmentProfitLoss;
+      filteredData.summary.totalInvestmentProfitLossPercentage = financialData.summary.totalInvestmentProfitLossPercentage;
       filteredData.investmentRecords = financialData.investmentRecords;
     }
 

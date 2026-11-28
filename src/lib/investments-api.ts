@@ -197,19 +197,66 @@ export function parseInvestment(input: InvestmentInput, partial = false) {
     values.actualClosureDate = input.actualClosureDate ? new Date(text(input.actualClosureDate)) : undefined;
   }
 
+  if (input.aiAnalysis !== undefined && input.aiAnalysis && typeof input.aiAnalysis === "object") {
+    const ai = input.aiAnalysis as Record<string, unknown>;
+    const rec = text(ai.recommendation);
+    values.aiAnalysis = {
+      estimatedCurrentValue:
+        ai.estimatedCurrentValue !== undefined && Number.isFinite(Number(ai.estimatedCurrentValue))
+          ? Number(ai.estimatedCurrentValue)
+          : undefined,
+      profitLossGain:
+        ai.profitLossGain !== undefined && Number.isFinite(Number(ai.profitLossGain))
+          ? Number(ai.profitLossGain)
+          : undefined,
+      returnPercentage:
+        ai.returnPercentage !== undefined && Number.isFinite(Number(ai.returnPercentage))
+          ? Number(ai.returnPercentage)
+          : undefined,
+      recommendation: ["CONTINUE", "STOP", "MONITOR"].includes(rec) ? rec : undefined,
+      recommendationLabel: text(ai.recommendationLabel) || undefined,
+      confidence: text(ai.confidence) || undefined,
+      summary: text(ai.summary) || undefined,
+      detailedAnalysis: text(ai.detailedAnalysis) || undefined,
+      checkedAt: ai.checkedAt ? new Date(String(ai.checkedAt)) : new Date(),
+    };
+  }
+
   return values;
 }
 
 export function serializeInvestment(item: any, countsMap?: Map<string, { total: number; paid: number }>): any {
   const counts = countsMap?.get(item._id.toString()) || { total: 0, paid: 0 };
+  const amountInvested = Number(item.amountInvested ?? 0);
+  const currentValue = Number(item.currentValue ?? amountInvested);
+  const profitLoss = Math.round((currentValue - amountInvested) * 100) / 100;
+  const profitLossPercentage =
+    amountInvested > 0 ? Math.round(((profitLoss / amountInvested) * 100) * 100) / 100 : 0;
+
   return {
     id: item._id.toString(),
     type: item.type,
     name: item.name,
-    amountInvested: item.amountInvested,
-    currentValue: item.currentValue ?? item.amountInvested,
+    amountInvested,
+    currentValue,
+    profitLoss,
+    profitLossPercentage,
+    isProfit: profitLoss >= 0,
     date: item.date.toISOString(),
     note: item.note,
+    aiAnalysis: item.aiAnalysis?.checkedAt || item.aiAnalysis?.recommendation
+      ? {
+          estimatedCurrentValue: item.aiAnalysis.estimatedCurrentValue,
+          profitLossGain: item.aiAnalysis.profitLossGain,
+          returnPercentage: item.aiAnalysis.returnPercentage,
+          recommendation: item.aiAnalysis.recommendation,
+          recommendationLabel: item.aiAnalysis.recommendationLabel,
+          confidence: item.aiAnalysis.confidence,
+          summary: item.aiAnalysis.summary,
+          detailedAnalysis: item.aiAnalysis.detailedAnalysis,
+          checkedAt: item.aiAnalysis.checkedAt ? new Date(item.aiAnalysis.checkedAt).toISOString() : undefined,
+        }
+      : undefined,
 
     category: item.category ?? "Market-Linked",
     investmentMode: item.investmentMode,

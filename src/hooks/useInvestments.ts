@@ -2,14 +2,30 @@
 
 import * as React from "react";
 
+export type InvestmentAIAnalysis = {
+  estimatedCurrentValue?: number;
+  profitLossGain?: number;
+  returnPercentage?: number;
+  recommendation?: "CONTINUE" | "STOP" | "MONITOR";
+  recommendationLabel?: string;
+  confidence?: string;
+  summary?: string;
+  detailedAnalysis?: string;
+  checkedAt?: string;
+};
+
 export type InvestmentEntry = {
   id: string;
   type: string;
   name?: string;
   amountInvested: number;
   currentValue: number;
+  profitLoss?: number;
+  profitLossPercentage?: number;
+  isProfit?: boolean;
   date: string;
   note?: string;
+  aiAnalysis?: InvestmentAIAnalysis;
 
   category?: "Market-Linked" | "Fixed-Tenure";
   investmentMode?: "Lumpsum" | "Recurring";
